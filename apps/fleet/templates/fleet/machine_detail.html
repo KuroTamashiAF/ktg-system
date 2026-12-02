@@ -91,9 +91,13 @@
         <div class="machine-section">
             <div class="section-header">
                 <h2>История ремонтов</h2>
-                <a href="{% url 'fleet:export_repairs' machine.pk %}" class="btn-export">
-                    Экспорт в Excel
-                </a>
+                {% if user.role == "viewer" %}
+                
+                {% else %}
+                    <a href="{% url 'fleet:export_repairs' machine.pk %}" class="btn-export">
+                        Экспорт в Excel
+                    </a>
+                {% endif %}
             </div>
 
         <table class="detail-table">
@@ -140,9 +144,15 @@
         <div class="machine-section">
         <div class="section-header">
             <h2>Результаты КТГ по периодам</h2>
-            <a href="{% url 'fleet:export_ktg' machine.pk %}" class="btn-export">
-                Экспорт в Excel
-            </a>
+            {% if user.role == "viewer" %}
+            
+            {% else %}
+                <a href="{% url 'fleet:export_ktg' machine.pk %}" class="btn-export">
+                    Экспорт в Excel
+                </a>
+            {% endif %}
+
+           
         </div>
 
         <table class="detail-table">
@@ -167,6 +177,56 @@
         </table>
     </div>
 
+</div>
+
+{# ── История моточасов ───────────────────────────────── #}
+<div class="machine-section">
+    <div class="section-header">
+        <h2>История моточасов</h2>
+        {% if user.role == "viewer" %}
+        
+        {% else %}
+            <a href="{% url 'fleet:export_engine_hours' machine.pk %}" class="btn-export">
+                Экспорт в Excel
+            </a>
+        {% endif %}
+    </div>
+
+    <table class="detail-table">
+        <thead>
+            <tr>
+                <th>Дата и время</th>
+                <th>Кто внёс</th>
+                <th>Было</th>
+                <th>Стало</th>
+                <th>Наработка</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for log in engine_hours_log %}
+            <tr>
+                <td>{{ log.created_at|timezone:machine.section.timezone|date:"d.m.Y H:i" }}</td>
+                <td>{{ log.user.get_full_name|default:log.user.username|default:"—" }}</td>
+                <td>{{ log.previous_value|default_if_none:"—" }}</td>
+                <td>{{ log.value }}</td>
+                <td>{% if log.delta is None %}
+                        - 
+                    {% elif log.delta > 0 %}
+                        +{{ log.delta }}
+                    {% else %} 
+                        {{ log.delta }} 
+                        {% if log.is_corrected %}
+                            Скорректирован
+                        {% endif %}
+                    {% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="5">Записей пока нет</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
 </div>
 {# ── Графики ─────────────────────────────────────────── #}
 

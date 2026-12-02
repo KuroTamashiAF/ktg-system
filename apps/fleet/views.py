@@ -1,11 +1,14 @@
 import openpyxl
 import pytz
+import math
 from openpyxl.styles import Font, PatternFill, Alignment
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.decorators import login_required
 from django.views.generic import TemplateView, DetailView
+from django.db import transaction
+from apps.core import admin
 from apps.fleet.models import Machine, KTGHistory, RepairLog, KTGMonthResult
 from apps.fleet.models import Machine, RepairLog
 from datetime import timedelta
@@ -81,7 +84,12 @@ class MachineDetailView(LoginRequiredMixin, UserPassesTestMixin, DetailView):
         # истины один — can_edit_machine() — и тот же самый, которым
         # проверяется и сервер при сохранении формы.
         context["can_edit"] = can_edit_machine(self.request.user, machine)
-
+        context["engine_hours_log"] = (
+            EngineHoursLog.objects.filter()
+            .select_related("user")
+            .order_by("-created_at")[:20]
+        )
+  
         return context
 
     def test_func(self):
@@ -282,6 +290,74 @@ def export_ktg_results_excel(request, pk, machine):
 
 @login_required
 @machine_access_required()
+def export_engine_hours_excel(request, pk, machine):
+    """Выгрузка истории моточасов машины в Excel."""
+    tz = get_machine_timezone(machine)
+    logs = (
+        EngineHoursLog.objects.filter(machine=machine)
+        .select_related("user")
+        .order_by("-created_at")
+    )
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "История моточасов"
+
+    header_font = Font(name="Arial", bold=True, color="FFFFFF")
+    header_fill = PatternFill(fill_type="solid", fgColor="1F2937")
+    header_align = Alignment(horizontal="center", vertical="center")
+
+    headers = [
+        "Машина",
+        "Бортовой №",
+        "Дата и время",
+        "Кто внёс",
+        "Было (ч)",
+        "Стало (ч)",
+        "Наработка (ч)",
+    ]
+
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = header_align
+
+    for row, log in enumerate(logs, 2):
+        local_time = localize_dt(log.created_at, tz)
+        user_name = (
+            (log.user.get_full_name() or log.user.username) if log.user else "—"
+        )
+        delta = log.delta
+
+        ws.cell(row=row, column=1, value=machine.name)
+        ws.cell(row=row, column=2, value=machine.board_number)
+        ws.cell(row=row, column=3, value=local_time.strftime("%d.%m.%Y %H:%M"))
+        ws.cell(row=row, column=4, value=user_name)
+        ws.cell(
+            row=row,
+            column=5,
+            value=log.previous_value if log.previous_value is not None else "—",
+        )
+        ws.cell(row=row, column=6, value=log.value)
+        ws.cell(row=row, column=7, value=delta if delta is not None else "—")
+
+    col_widths = [20, 15, 20, 25, 12, 12, 15]
+    for col, width in enumerate(col_widths, 1):
+        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = width
+
+    response = HttpResponse(
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="engine_hours_{machine.board_number}.xlsx"'
+    )
+    wb.save(response)
+    return response
+
+
+@login_required
+@machine_access_required()
 def api_ktg_history(request, pk, machine):
     """
     API для графика истории КТГ.
@@ -353,39 +429,45 @@ def api_repairs_history(request, pk, machine):
 
 
 @login_required
-@machine_access_required(edit=True)
+@machine_access_required(edit=True)  # viewer не может отправить этот POST
 def update_engine_hours(request, pk, machine):
-    """
-    Обновляем моточасы машины.
-    Новое значение должно быть больше предыдущего.
-    Записываем лог — кто и когда внёс.
-    """
-    if request.method == "POST":
-        #     machine = Machine.objects.get(pk=pk)
-        new_hours = request.POST.get("engine_hours")
+    """Обновляет моточасы машины и пишет запись в лог."""
+    if request.method != "POST":
+        return redirect("fleet:machine_detail", pk=pk)
 
-        if new_hours:
-            new_hours = float(new_hours)
+    # strip() убирает пробелы, replace() позволяет вводить и «12,5», и «12.5»
+    raw = (request.POST.get("engine_hours") or "").strip().replace(",", ".")
+    if not raw:
+        return redirect("fleet:machine_detail", pk=pk)
 
-            # Проверяем — новое значение должно быть больше текущего
-            if new_hours <= machine.engine_hours:
-                # Передаём ошибку в шаблон через сессию
-                request.session["hours_error"] = (
-                    f"Новое значение ({new_hours}) должно быть "
-                    f"больше текущего ({machine.engine_hours})"
-                )
-                return redirect("fleet:machine_detail", pk=pk)
+    try:
+        new_hours = float(raw)
+    except ValueError:
+        request.session["hours_error"] = "Введите число"
+        return redirect("fleet:machine_detail", pk=pk)
 
-            # Сохраняем новое значение
-            machine.engine_hours = new_hours
-            machine.save()
+    previous = machine.engine_hours
 
-            # Записываем в лог
-            EngineHoursLog.objects.create(
-                machine=machine, value=new_hours, user=request.user
-            )
+    # nan и inf проходят сравнение с числом, поэтому проверяем отдельно
+    if not math.isfinite(new_hours) or (
+        new_hours <= previous and request.user.role != "admin"
+    ):
+        request.session["hours_error"] = (
+            f"Новое значение ({new_hours}) должно быть " f"больше текущего ({previous})"
+        )
+        return redirect("fleet:machine_detail", pk=pk)
 
-            # Очищаем ошибку если была
-            request.session.pop("hours_error", None)
+    # Оба сохранения — одной транзакцией: либо оба, либо ни одного
+    with transaction.atomic():
+        machine.engine_hours = new_hours
+        machine.save()
 
+        EngineHoursLog.objects.create(
+            machine=machine,
+            value=new_hours,
+            previous_value=previous,
+            user=request.user,
+        )
+
+    request.session.pop("hours_error", None)
     return redirect("fleet:machine_detail", pk=pk)
