@@ -37,13 +37,10 @@ class EngineHoursLog(TimeStampeModel):
             return None
         return round(self.value - self.previous_value, 2)
 
+
     @property
     def is_corrected(self):
-        return (
-            True
-            if self.previous_value is not None or (self.value - self.previous_value) < 0
-            else False
-        )
+        return self.delta is not None and self.delta < 0
 
     def __str__(self):
         return f"{self.machine.name} — {self.value} м/ч ({self.created_at})"

@@ -1,5 +1,6 @@
 import json
 import asyncio
+from platform import machine
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from apps.fleet.models import Machine, RepairLog, KTGHistory, KTGMonthResult
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 from django.utils import timezone as dj_timezone
 import pytz
-from apps.fleet.permissions import can_edit_machine
+from apps.fleet.permissions import can_edit_machine, can_view_machine
 
 KTG_TICK_INTERVAL = 10
 
@@ -66,7 +67,32 @@ class FleetConsumer(AsyncWebsocketConsumer):
                     "fleet", {"type": "fleet_update", "machine": machine}
                 )
 
+    @database_sync_to_async
+    def can_receive_machine_update(self, machine_id):
+        # Пользователь текущего WebSocket-соединения
+        user = self.scope["user"]
+
+        if not user.is_authenticated:
+            return False
+
+        # Проверяем, существует ли машина
+        machine = Machine.objects.filter(pk=machine_id).first()
+
+        if machine is None:
+            return False
+
+        # Проверяем разрешение по роли и участку
+        return can_view_machine(user, machine)
+
     async def fleet_update(self, event):
+
+        machine_data = event["machine"]
+
+        # Проверяем право видеть машину
+        allowed = await self.can_receive_machine_update(machine_data["id"])
+        if not allowed:
+            return
+
         await self.send(
             text_data=json.dumps({"type": "update", "machine": event["machine"]})
         )
@@ -198,7 +224,9 @@ class FleetConsumer(AsyncWebsocketConsumer):
             else:
                 # Участок не выбран — показываем все машины
                 machines = (
-                    Machine.objects.all().select_related("section").order_by("ktg_value")
+                    Machine.objects.all()
+                    .select_related("section")
+                    .order_by("ktg_value")
                 )
 
         else:
@@ -219,7 +247,7 @@ class FleetConsumer(AsyncWebsocketConsumer):
         machine = Machine.objects.get(id=machine_id)
         if not can_edit_machine(user, machine):
             return None
-        
+
         machine.is_in_repair = not machine.is_in_repair
 
         if machine.is_in_repair:

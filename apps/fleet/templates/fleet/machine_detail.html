@@ -91,9 +91,7 @@
         <div class="machine-section">
             <div class="section-header">
                 <h2>История ремонтов</h2>
-                {% if user.role == "viewer" %}
-                
-                {% else %}
+                {% if can_edit %}
                     <a href="{% url 'fleet:export_repairs' machine.pk %}" class="btn-export">
                         Экспорт в Excel
                     </a>
@@ -144,9 +142,7 @@
         <div class="machine-section">
         <div class="section-header">
             <h2>Результаты КТГ по периодам</h2>
-            {% if user.role == "viewer" %}
-            
-            {% else %}
+            {% if can_edit %}
                 <a href="{% url 'fleet:export_ktg' machine.pk %}" class="btn-export">
                     Экспорт в Excel
                 </a>
@@ -183,9 +179,7 @@
 <div class="machine-section">
     <div class="section-header">
         <h2>История моточасов</h2>
-        {% if user.role == "viewer" %}
-        
-        {% else %}
+        {% if can_edit %}
             <a href="{% url 'fleet:export_engine_hours' machine.pk %}" class="btn-export">
                 Экспорт в Excel
             </a>

@@ -85,7 +85,7 @@ class MachineDetailView(LoginRequiredMixin, UserPassesTestMixin, DetailView):
         # проверяется и сервер при сохранении формы.
         context["can_edit"] = can_edit_machine(self.request.user, machine)
         context["engine_hours_log"] = (
-            EngineHoursLog.objects.filter()
+            EngineHoursLog.objects.filter(machine=machine)
             .select_related("user")
             .order_by("-created_at")[:20]
         )
@@ -128,7 +128,7 @@ def localize_dt(dt, tz):
 
 
 @login_required
-@machine_access_required()
+@machine_access_required(edit=True)
 def export_repairs_excel(request, pk, machine):
     """
     Выгрузка истории ремонтов машины в Excel.
@@ -220,7 +220,7 @@ def export_repairs_excel(request, pk, machine):
 
 
 @login_required
-@machine_access_required()
+@machine_access_required(edit=True)
 def export_ktg_results_excel(request, pk, machine):
     """
     Выгрузка результатов КТГ по периодам в Excel.
@@ -289,7 +289,7 @@ def export_ktg_results_excel(request, pk, machine):
 
 
 @login_required
-@machine_access_required()
+@machine_access_required(edit=True)
 def export_engine_hours_excel(request, pk, machine):
     """Выгрузка истории моточасов машины в Excel."""
     tz = get_machine_timezone(machine)
